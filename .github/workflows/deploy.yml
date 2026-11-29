@@ -1,0 +1,61 @@
+name: Deploy site from zip
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip the site
+        run: |
+          ZIP=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+          [ -n "$ZIP" ] || { echo "No .zip file found in the repo root"; exit 1; }
+          echo "Using $ZIP"
+          mkdir _site
+          unzip -q "$ZIP" -d _site
+          if [ ! -f _site/index.html ] && [ "$(ls _site | wc -l)" = "1" ]; then
+            mv _site/*/* _site/
+          fi
+          [ -f _site/index.html ] || { echo "index.html not found in the zip"; exit 1; }
+          touch _site/.nojekyll
+
+      - name: Fix links and URLs for this repo
+        run: |
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr 'A-Z' 'a-z')
+          REPO="${GITHUB_REPOSITORY#*/}"
+          REPO_L=$(echo "$REPO" | tr 'A-Z' 'a-z')
+          if [ "$REPO_L" = "$OWNER.github.io" ]; then BASE=""; else BASE="/$REPO"; fi
+          ORIGIN="https://$OWNER.github.io$BASE"
+          echo "Site URL will be $ORIGIN"
+          find _site -type f \( -name '*.html' -o -name '*.xml' -o -name '*.txt' -o -name '*.js' \) -print0 \
+            | xargs -0 sed -i "s#https://yourdomain.com#$ORIGIN#g"
+          if [ -n "$BASE" ]; then
+            find _site -type f \( -name '*.html' -o -name '*.js' \) -print0 \
+              | xargs -0 sed -i -E "s#(href|src)=\"/([^/])#\1=\"$BASE/\2#g"
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
